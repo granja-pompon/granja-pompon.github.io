@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Granja Pompón · Entrar con Google</title>
+<!-- Página puente de «Entrar con Google» (diseño: replica/planes/2026-12-08-google-diseno.md del juego).
+     El original vive en servidor/nube/entrar/ del repositorio del juego; se publica en granja-pompon.github.io/entrar/.
+     ?ir=google&p=<petición del aparato> → botón oficial de Google (Google Identity Services). Google da una prueba de
+     identidad firmada (ID token); Supabase la cambia por una sesión (grant_type=id_token, sin clave secreta), y con ella
+     y la petición se pide un vale de 8 cifras que solo vale en ese aparato. El nonce evita que se reutilice la prueba.
+     La sesión solo sirve para pedir el vale: no se guarda, y el servidor borra la cuenta al darlo. -->
+<style>
+:root{--crema:#FFF4E0;--noche:#2E3A59;--noche2:#1E2841;--rojo:#B4462F;--campo:#fff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--noche);background:linear-gradient(#CFE6F2,#FFF4E0)}
+main{width:100%;max-width:420px;text-align:center;background:linear-gradient(#FFF8EC,#FFF1DC);border:4px solid var(--noche);border-radius:24px;padding:22px;box-shadow:0 6px 0 var(--noche2),0 22px 44px rgba(30,40,65,.3)}
+h1{margin:0 0 4px;font-size:2em;line-height:1.05;color:var(--rojo);text-shadow:0 2px 0 var(--noche)}
+.sub{margin:0 0 14px}
+.num{font-size:clamp(1.6em,10vw,2.4em);white-space:nowrap;font-weight:800;letter-spacing:.12em;margin:8px 0;padding:8px 12px;border:3px dashed var(--noche);border-radius:14px;background:var(--campo);user-select:all}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;margin:6px 0;padding:9px 18px;border:3px solid var(--noche);border-radius:14px;background:var(--campo);color:var(--noche);font:inherit;font-weight:700;text-decoration:none;cursor:pointer;box-shadow:0 3px 0 var(--noche2)}
+.btn svg{width:20px;height:20px}
+.err{color:var(--rojo)}
+#gbtn{display:flex;justify-content:center;min-height:48px;margin:10px 0}
+@media (prefers-color-scheme:dark){body{background:linear-gradient(#1E2841,#2C3654);color:#F3E6CF}main{background:linear-gradient(#2C3654,#232C47);border-color:#11182B;color:#F3E6CF}h1{color:#F6A58C;text-shadow:none}.num{background:#3A4566;border-color:#F3E6CF;color:#F3E6CF}.err{color:#F2A08C}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Granja Pompón</h1>
+  <p class="sub">una granjita sin prisas</p>
+  <div id="caja" aria-live="polite"><p>Un momento…</p></div>
+</main>
+<script>
+var NUBE = 'https://jsyeiadwkzsotlgsfxos.supabase.co';
+var CLAVE = 'sb_publishable_4SAFldD2GWARdQHiKFamgA_bV496O2g';   // la clave pública del juego, la misma que va en el APK
+var CLIENTE = '418995268203-mmjfokep50kgfbaipir0k6navs2fg8c2.apps.googleusercontent.com';   // proyecto granja-pompon-juego (cuenta del juego)
+var qs = new URLSearchParams(location.search);
+var P = /^[0-9a-f]{32}$/.test(qs.get('p') || '') ? qs.get('p') : '';
+var caja = document.getElementById('caja'), NONCE = '';
+function pinta(h) { caja.innerHTML = h; }
+function fallo(t) { pinta('<p class="err">' + t + '</p><p>Vuelve al juego y pulsa otra vez «Entrar con Google».</p>'); }
+function hex(b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
+function muestra(n) {
+  pinta('<p>Tu número para el juego:</p><p class="num" id="num">' + n.slice(0, 4) + ' ' + n.slice(4) + '</p>'
+    + '<p>Vuelve a la app del juego y escríbelo. Vale <b>15 minutos</b>, y solo en el aparato desde el que pulsaste «Entrar con Google».</p><button class="btn" id="copia" type="button">Copiar el número</button>');
+  document.getElementById('copia').onclick = function () {
+    var b = this;
+    if (navigator.clipboard) navigator.clipboard.writeText(n).then(function () { b.textContent = 'Copiado ✓'; }, function () { b.textContent = 'Mantén pulsado el número para copiarlo'; });
+    else b.textContent = 'Mantén pulsado el número para copiarlo';
+  };
+}
+function post(u, body, token) {
+  var h = { 'Content-Type': 'application/json', apikey: CLAVE };
+  if (token) h.Authorization = 'Bearer ' + token;
+  return fetch(NUBE + u, { method: 'POST', headers: h, body: JSON.stringify(body) }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); });
+}
+// Google ha dado la prueba de identidad: se cambia por una sesión y se pide el vale
+function conGoogle(resp) {
+  pinta('<p>Pidiendo tu número…</p>');
+  post('/auth/v1/token?grant_type=id_token', { provider: 'google', id_token: resp.credential, nonce: NONCE })
+    .then(function (s) { return post('/rest/v1/rpc/nube_google_vale', { peticion: P }, s.access_token); })
+    .then(function (j) {
+      if (j && /^[0-9]{8}$/.test(j.numero)) return muestra(j.numero);
+      if (j && j.error === 'espera') return fallo('Demasiados números seguidos. Prueba otra vez dentro de una hora.');
+      fallo('Google no ha dado tu cuenta. Prueba otra vez.');
+    })
+    .catch(function (e) { fallo(typeof e === 'number' ? 'La nube del juego no ha aceptado la entrada (error ' + e + ').' : 'No hay conexión con la nube del juego. Mira que tengas internet.'); });
+}
+function arranca() {
+  if (!P) return pinta('<p>Esta página da el número para entrar en el juego con tu cuenta de Google. Ábrela desde el juego, con «Entrar con Google».</p>');
+  if (!window.google || !google.accounts || !google.accounts.id) return fallo('No se ha podido cargar Google. Mira que tengas internet.');
+  var a = new Uint8Array(16); crypto.getRandomValues(a); NONCE = hex(a);
+  crypto.subtle.digest('SHA-256', new TextEncoder().encode(NONCE)).then(function (d) {
+    google.accounts.id.initialize({ client_id: CLIENTE, callback: conGoogle, nonce: hex(d), use_fedcm_for_prompt: true, cancel_on_tap_outside: false });
+    pinta('<p>Elige tu cuenta de Google:</p><div id="gbtn"></div>');
+    google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', locale: 'es' });
+    google.accounts.id.prompt();
+  });
+}
+</script>
+<script src="https://accounts.google.com/gsi/client" async onload="arranca()" onerror="fallo('No se ha podido cargar Google. Mira que tengas internet.')"></script>
+</body>
+</html>
