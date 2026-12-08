@@ -42,12 +42,12 @@ var AQUI = location.origin + location.pathname;
 var qs = new URLSearchParams(location.search), hs = new URLSearchParams(location.hash.slice(1));
 var caja = document.getElementById('caja');
 function pinta(h) { caja.innerHTML = h; }
-function fallo(t) { pinta('<p class="err">' + t + '</p><p>Vuelve al juego y pulsa otra vez «Entrar con Google».</p>'); }
+function fallo(t) { pinta('<p class="err">' + t + '</p><p>Vuelve al juego y pulsa otra vez el botón de Google.</p>'); }
 function hex(b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
 function azar() { var a = new Uint8Array(16); crypto.getRandomValues(a); return hex(a); }
 function muestra(n) {
   pinta('<p>Tu número para el juego:</p><p class="num" id="num">' + n.slice(0, 4) + ' ' + n.slice(4) + '</p>'
-    + '<p>Vuelve a la app del juego y escríbelo. Vale <b>15 minutos</b>, y solo en el aparato desde el que pulsaste «Entrar con Google».</p><button class="btn" id="copia" type="button">Copiar el número</button>');
+    + '<p>Vuelve al juego y escríbelo. Vale <b>15 minutos</b>, y solo en el aparato desde el que pediste entrar con Google.</p><button class="btn" id="copia" type="button">Copiar el número</button>');
   document.getElementById('copia').onclick = function () {
     var b = this;
     if (navigator.clipboard) navigator.clipboard.writeText(n).then(function () { b.textContent = 'Copiado ✓'; }, function () { b.textContent = 'Mantén pulsado el número para copiarlo'; });
@@ -64,17 +64,17 @@ if (hs.get('id_token')) {
   var tok = hs.get('id_token'), st = hs.get('state');
   history.replaceState(null, '', AQUI);   // la prueba no se queda en la dirección ni en el historial
   sessionStorage.removeItem('gg');
-  if (!g.p || !g.n || st !== g.s) fallo('Esta entrada no la empezó este aparato. Vuelve al juego y pulsa otra vez «Entrar con Google».');
+  if (!g.p || !g.n || st !== g.s) fallo('No encuentro tu entrada. Vuelve al juego y empieza otra vez.');
   else {
     pinta('<p>Pidiendo tu número…</p>');
     post('/auth/v1/token?grant_type=id_token', { provider: 'google', id_token: tok, nonce: g.n })
       .then(function (s) { return post('/rest/v1/rpc/nube_google_vale', { peticion: g.p }, s.access_token); })
       .then(function (j) {
         if (j && /^[0-9]{8}$/.test(j.numero)) return muestra(j.numero);
-        if (j && j.error === 'espera') return fallo('Demasiados números seguidos. Prueba otra vez dentro de una hora.');
-        fallo('Google no ha dado tu cuenta. Prueba otra vez.');
+        if (j && j.error === 'espera') return fallo('Demasiados intentos seguidos. Prueba otra vez dentro de una hora.');
+        fallo('No he podido reconocer tu cuenta de Google. Vuelve al juego y prueba otra vez.');
       })
-      .catch(function (e) { fallo(typeof e === 'number' ? 'La nube del juego no ha aceptado la entrada (error ' + e + ').' : 'No hay conexión con la nube del juego. Mira que tengas internet.'); });
+      .catch(function (e) { fallo(typeof e === 'number' ? 'La nube del juego no ha aceptado la entrada (error ' + e + '). Prueba otra vez en un rato.' : 'No hay conexión con la nube del juego. Mira que tengas internet.'); });
   }
 } else if (hs.get('error')) {
   history.replaceState(null, '', AQUI);
