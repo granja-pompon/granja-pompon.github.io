@@ -8,9 +8,10 @@
 <title>Granja Pompón · Entrar con Google</title>
 <!-- Página puente de «Entrar con Google» (diseño: replica/planes/2026-12-08-google-diseno.md del juego).
      El original vive en servidor/nube/entrar/ del repositorio del juego; se publica en granja-pompon.github.io/entrar/.
-     ?ir=google&p=<petición del aparato> → botón oficial de Google (Google Identity Services). Google da una prueba de
-     identidad firmada (ID token); Supabase la cambia por una sesión (grant_type=id_token, sin clave secreta), y con ella
-     y la petición se pide un vale de 8 cifras que solo vale en ese aparato. El nonce evita que se reutilice la prueba.
+     ?ir=google&p=<petición del aparato> → manda a Google en esta misma pestaña (OAuth con response_type=id_token: sin
+     clave secreta ni ventana emergente). Google vuelve con una prueba de identidad firmada (#id_token); Supabase la cambia
+     por una sesión (grant_type=id_token) y con ella y la petición se pide un vale de 8 cifras que solo vale en ese aparato.
+     El nonce (Google recibe su resumen, Supabase el original) evita reutilizar la prueba; el state, que la mande otro.
      La sesión solo sirve para pedir el vale: no se guarda, y el servidor borra la cuenta al darlo. -->
 <style>
 :root{--crema:#FFF4E0;--noche:#2E3A59;--noche2:#1E2841;--rojo:#B4462F;--campo:#fff}
@@ -23,7 +24,6 @@ h1{margin:0 0 4px;font-size:2em;line-height:1.05;color:var(--rojo);text-shadow:0
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;margin:6px 0;padding:9px 18px;border:3px solid var(--noche);border-radius:14px;background:var(--campo);color:var(--noche);font:inherit;font-weight:700;text-decoration:none;cursor:pointer;box-shadow:0 3px 0 var(--noche2)}
 .btn svg{width:20px;height:20px}
 .err{color:var(--rojo)}
-#gbtn{display:flex;justify-content:center;min-height:48px;margin:10px 0}
 @media (prefers-color-scheme:dark){body{background:linear-gradient(#1E2841,#2C3654);color:#F3E6CF}main{background:linear-gradient(#2C3654,#232C47);border-color:#11182B;color:#F3E6CF}h1{color:#F6A58C;text-shadow:none}.num{background:#3A4566;border-color:#F3E6CF;color:#F3E6CF}.err{color:#F2A08C}}
 </style>
 </head>
@@ -37,12 +37,13 @@ h1{margin:0 0 4px;font-size:2em;line-height:1.05;color:var(--rojo);text-shadow:0
 var NUBE = 'https://jsyeiadwkzsotlgsfxos.supabase.co';
 var CLAVE = 'sb_publishable_4SAFldD2GWARdQHiKFamgA_bV496O2g';   // la clave pública del juego, la misma que va en el APK
 var CLIENTE = '418995268203-mmjfokep50kgfbaipir0k6navs2fg8c2.apps.googleusercontent.com';   // proyecto granja-pompon-juego (cuenta del juego)
-var qs = new URLSearchParams(location.search);
-var P = /^[0-9a-f]{32}$/.test(qs.get('p') || '') ? qs.get('p') : '';
-var caja = document.getElementById('caja'), NONCE = '';
+var AQUI = location.origin + location.pathname;
+var qs = new URLSearchParams(location.search), hs = new URLSearchParams(location.hash.slice(1));
+var caja = document.getElementById('caja');
 function pinta(h) { caja.innerHTML = h; }
 function fallo(t) { pinta('<p class="err">' + t + '</p><p>Vuelve al juego y pulsa otra vez «Entrar con Google».</p>'); }
 function hex(b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
+function azar() { var a = new Uint8Array(16); crypto.getRandomValues(a); return hex(a); }
 function muestra(n) {
   pinta('<p>Tu número para el juego:</p><p class="num" id="num">' + n.slice(0, 4) + ' ' + n.slice(4) + '</p>'
     + '<p>Vuelve a la app del juego y escríbelo. Vale <b>15 minutos</b>, y solo en el aparato desde el que pulsaste «Entrar con Google».</p><button class="btn" id="copia" type="button">Copiar el número</button>');
@@ -57,30 +58,37 @@ function post(u, body, token) {
   if (token) h.Authorization = 'Bearer ' + token;
   return fetch(NUBE + u, { method: 'POST', headers: h, body: JSON.stringify(body) }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); });
 }
-// Google ha dado la prueba de identidad: se cambia por una sesión y se pide el vale
-function conGoogle(resp) {
-  pinta('<p>Pidiendo tu número…</p>');
-  post('/auth/v1/token?grant_type=id_token', { provider: 'google', id_token: resp.credential, nonce: NONCE })
-    .then(function (s) { return post('/rest/v1/rpc/nube_google_vale', { peticion: P }, s.access_token); })
-    .then(function (j) {
-      if (j && /^[0-9]{8}$/.test(j.numero)) return muestra(j.numero);
-      if (j && j.error === 'espera') return fallo('Demasiados números seguidos. Prueba otra vez dentro de una hora.');
-      fallo('Google no ha dado tu cuenta. Prueba otra vez.');
-    })
-    .catch(function (e) { fallo(typeof e === 'number' ? 'La nube del juego no ha aceptado la entrada (error ' + e + ').' : 'No hay conexión con la nube del juego. Mira que tengas internet.'); });
-}
-function arranca() {
-  if (!P) return pinta('<p>Esta página da el número para entrar en el juego con tu cuenta de Google. Ábrela desde el juego, con «Entrar con Google».</p>');
-  if (!window.google || !google.accounts || !google.accounts.id) return fallo('No se ha podido cargar Google. Mira que tengas internet.');
-  var a = new Uint8Array(16); crypto.getRandomValues(a); NONCE = hex(a);
-  crypto.subtle.digest('SHA-256', new TextEncoder().encode(NONCE)).then(function (d) {
-    google.accounts.id.initialize({ client_id: CLIENTE, callback: conGoogle, nonce: hex(d), use_fedcm_for_prompt: true, cancel_on_tap_outside: false });
-    pinta('<p>Elige tu cuenta de Google:</p><div id="gbtn"></div>');
-    google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', locale: 'es' });
-    google.accounts.id.prompt();
+var g = {}; try { g = JSON.parse(sessionStorage.getItem('gg') || '{}'); } catch (e) {}
+if (hs.get('id_token')) {
+  var tok = hs.get('id_token'), st = hs.get('state');
+  history.replaceState(null, '', AQUI);   // la prueba no se queda en la dirección ni en el historial
+  sessionStorage.removeItem('gg');
+  if (!g.p || !g.n || st !== g.s) fallo('Esta entrada no la empezó este aparato. Vuelve al juego y pulsa otra vez «Entrar con Google».');
+  else {
+    pinta('<p>Pidiendo tu número…</p>');
+    post('/auth/v1/token?grant_type=id_token', { provider: 'google', id_token: tok, nonce: g.n })
+      .then(function (s) { return post('/rest/v1/rpc/nube_google_vale', { peticion: g.p }, s.access_token); })
+      .then(function (j) {
+        if (j && /^[0-9]{8}$/.test(j.numero)) return muestra(j.numero);
+        if (j && j.error === 'espera') return fallo('Demasiados números seguidos. Prueba otra vez dentro de una hora.');
+        fallo('Google no ha dado tu cuenta. Prueba otra vez.');
+      })
+      .catch(function (e) { fallo(typeof e === 'number' ? 'La nube del juego no ha aceptado la entrada (error ' + e + ').' : 'No hay conexión con la nube del juego. Mira que tengas internet.'); });
+  }
+} else if (hs.get('error')) {
+  history.replaceState(null, '', AQUI);
+  fallo('No se ha podido entrar con Google.');
+} else if (qs.get('ir') === 'google' && /^[0-9a-f]{32}$/.test(qs.get('p') || '')) {
+  pinta('<p>Te llevo a Google…</p>');
+  var n = azar(), s = azar();
+  sessionStorage.setItem('gg', JSON.stringify({ p: qs.get('p'), n: n, s: s }));
+  crypto.subtle.digest('SHA-256', new TextEncoder().encode(n)).then(function (d) {
+    location.replace('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: CLIENTE, redirect_uri: AQUI, response_type: 'id_token', scope: 'openid email profile', nonce: hex(d), state: s }));
   });
+} else {
+  pinta('<p>Esta página da el número para entrar en el juego con tu cuenta de Google. Ábrela desde el juego, con «Entrar con Google».</p>');
 }
 </script>
-<script src="https://accounts.google.com/gsi/client" async onload="arranca()" onerror="fallo('No se ha podido cargar Google. Mira que tengas internet.')"></script>
 </body>
 </html>
